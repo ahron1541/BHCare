@@ -1,0 +1,15 @@
+node_modules/
+.env
+.env.*
+!.env.example
+npm-cache/
+.tmp/
+dist/
+coverage/
+*.tsbuildinfo
+*.log
+/PROGRESS.md
+/CHANGELOG.md
+/npm-cache/
+/backend/MIGRATION_REVIEW.md
+/backups/
