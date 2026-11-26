@@ -1,3 +1,4 @@
+import { ServicesModule } from './services/services.module';
 import { AuthModule } from './auth/auth.module';
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
@@ -14,6 +15,7 @@ import { databaseConfig } from './config/database.config';
       envFilePath: join(__dirname, '..', '.env'),
     }),
     AuthModule,
+    ServicesModule,
     TypeOrmModule.forRootAsync({
       inject: [ConfigService],
       useFactory: (config: ConfigService) => ({ ...databaseConfig(config), retryAttempts: 1 }),
