@@ -1,3 +1,4 @@
+import { SchedulesModule } from './schedules/schedules.module';
 import { ServicesModule } from './services/services.module';
 import { AuthModule } from './auth/auth.module';
 import { Module } from '@nestjs/common';
@@ -16,6 +17,7 @@ import { databaseConfig } from './config/database.config';
     }),
     AuthModule,
     ServicesModule,
+    SchedulesModule,
     TypeOrmModule.forRootAsync({
       inject: [ConfigService],
       useFactory: (config: ConfigService) => ({ ...databaseConfig(config), retryAttempts: 1 }),
