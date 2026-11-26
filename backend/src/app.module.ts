@@ -1,3 +1,5 @@
+import { UsersModule } from './users/users.module';
+import { NotificationsModule } from './notifications/notifications.module';
 import { AppointmentsModule } from './appointments/appointments.module';
 import { SchedulesModule } from './schedules/schedules.module';
 import { ServicesModule } from './services/services.module';
@@ -20,6 +22,8 @@ import { databaseConfig } from './config/database.config';
     ServicesModule,
     SchedulesModule,
     AppointmentsModule,
+    UsersModule,
+    NotificationsModule,
     TypeOrmModule.forRootAsync({
       inject: [ConfigService],
       useFactory: (config: ConfigService) => ({ ...databaseConfig(config), retryAttempts: 1 }),
