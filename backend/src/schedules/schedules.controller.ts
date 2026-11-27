@@ -1,4 +1,5 @@
-import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, Patch, Post } from '@nestjs/common';
+import { ScheduleQueryDto } from './dto/schedule-query.dto';
+import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, Patch, Post, Query } from '@nestjs/common';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { CreateScheduleDto } from './dto/create-schedule.dto';
 import { UpdateScheduleDto } from './dto/update-schedule.dto';
@@ -10,7 +11,7 @@ import { SchedulesService } from './schedules.service';
 export class SchedulesController {
   constructor(private readonly schedules: SchedulesService) {}
   @Get()
-  findAll() { return this.schedules.findAll(); }
+  findAll(@Query() query: ScheduleQueryDto) { return this.schedules.findAll(query.serviceId); }
   @Get(':id')
   findOne(@Param() params: ScheduleIdDto) { return this.schedules.findOne(params.id); }
   @Post()

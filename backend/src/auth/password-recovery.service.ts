@@ -1,105 +1,73 @@
 import { BadRequestException, Injectable, ServiceUnavailableException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { DataSource, EntityManager } from 'typeorm';
-import { randomInt } from 'node:crypto';
 import { User } from '../users/entities/user.entity';
-import { PasswordReset } from './entities/password-reset.entity';
+import { SecurityQuestion } from './entities/security-question.entity';
 import { PasswordService } from './password.service';
-import { MockSmsService } from './mock-sms.service';
 import { RecoveryThrottle } from './recovery-throttle';
 import { ResetPasswordDto } from './dto/reset-password.dto';
-
-const LIFETIME_MS = 10 * 60 * 1000;
-const MAX_ATTEMPTS = 5;
 
 @Injectable()
 export class PasswordRecoveryService {
   constructor(private readonly dataSource: DataSource, private readonly passwords: PasswordService,
-    private readonly sms: MockSmsService, private readonly throttle: RecoveryThrottle) {}
+    private readonly config: ConfigService, private readonly throttle: RecoveryThrottle) {}
 
-  private async lockTestUser(manager: EntityManager, phoneNumber: string): Promise<User | null> {
-    // Phone numbers are not unique in Lab 04. Never guess which shared account to reset.
-    const matches = await manager.find(User, {
-      where: { phoneNumber }, select: { userId: true }, take: 2,
-    });
-    if (matches.length !== 1) return null;
-    const user = await manager.findOne(User, {
-      where: { userId: matches[0].userId },
-      select: { userId: true, phoneNumber: true, email: true, role: true },
-      lock: { mode: 'pessimistic_write' },
-    });
-    // Mock delivery cannot establish phone ownership. Only explicitly allowlisted fixtures qualify.
-    if (!user || user.phoneNumber !== phoneNumber || user.role !== 'Patient' ||
-        !user.email.toLowerCase().endsWith('@example.com') || !this.sms.allows(user.userId)) return null;
-    return user;
-  }
-
-  async forgot(phoneNumber: string, clientIp: string) {
-    this.sms.assertEnabled();
-    this.throttle.check(clientIp);
-    const code = randomInt(0, 1_000_000).toString().padStart(6, '0');
-    // Hash even for unknown numbers, reducing timing differences without revealing the account.
-    const codeHash = await this.passwords.hash(code);
-    try {
-      const delivery = await this.dataSource.transaction('READ COMMITTED', async manager => {
-        const user = await this.lockTestUser(manager, phoneNumber);
-        if (!user) return null;
-        const previous = await manager.findOne(PasswordReset, {
-          where: { userId: user.userId }, lock: { mode: 'pessimistic_write' },
-        });
-        const now = Date.now();
-        // One issuance per user per ten minutes, even after use or five wrong attempts.
-        if (previous && previous.expiresAt.getTime() > now) return null;
-        const reset = previous ?? manager.create(PasswordReset, { userId: user.userId });
-        reset.codeHash = codeHash;
-        reset.expiresAt = new Date(now + LIFETIME_MS);
-        reset.usedAt = null;
-        reset.attempts = 0;
-        await manager.save(PasswordReset, reset);
-        return { userId: user.userId, expiresAt: reset.expiresAt };
-      });
-      if (delivery) this.sms.send(delivery.userId, code, delivery.expiresAt);
-    } catch {
-      throw new ServiceUnavailableException('Password recovery is temporarily unavailable.');
+  private assertLocal(address: string) {
+    if (!['development', 'test'].includes(this.config.get<string>('NODE_ENV') ?? '') ||
+        !['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(address)) {
+      throw new ServiceUnavailableException('Password recovery is unavailable.');
     }
-    return { message: 'If this account is eligible, a verification code has been prepared.', delivery: 'development-mock' };
+    this.throttle.check(address);
   }
 
-  async reset(dto: ResetPasswordDto, clientIp: string) {
-    this.sms.assertEnabled();
-    this.throttle.check(clientIp);
-    // No hash or password is ever included in an error, log, or public response.
-    const passwordHash = await this.passwords.hash(dto.newPassword);
+  private async eligible(manager: EntityManager, email: string) {
+    const user = await manager.findOne(User, { where: { email },
+      select: { userId: true, email: true, role: true }, lock: { mode: 'pessimistic_write' } });
+    // Local classroom testing only; production requires verified account ownership.
+    return user?.role === 'Patient' ? user : null;
+  }
+
+  async forgot(email: string, address: string) {
+    this.assertLocal(address);
+    const generic = { message: 'If this account is eligible, its security question is available.' };
+    try {
+      return await this.dataSource.transaction('READ COMMITTED', async manager => {
+        const user = await this.eligible(manager, email);
+        const question = user && await manager.findOne(SecurityQuestion, { where: { userId: user.userId } });
+        return question ? { ...generic, securityQuestion: question.question } : generic;
+      });
+    } catch { throw new ServiceUnavailableException('Password recovery is temporarily unavailable.'); }
+  }
+
+  async reset(dto: ResetPasswordDto, address: string) {
+    this.assertLocal(address);
     let accepted: boolean;
     try {
       accepted = await this.dataSource.transaction('READ COMMITTED', async manager => {
-        const user = await this.lockTestUser(manager, dto.phoneNumber);
-        const reset = user ? await manager.findOne(PasswordReset, {
-          where: { userId: user.userId },
-          select: { resetId: true, userId: true, codeHash: true, expiresAt: true, usedAt: true, attempts: true },
-          lock: { mode: 'pessimistic_write' },
-        }) : null;
-        if (!user || !reset || reset.usedAt || reset.expiresAt.getTime() <= Date.now() || reset.attempts >= MAX_ATTEMPTS) {
-          await this.passwords.checkMissingUser(dto.code);
+        // Always lock the user first, then its question: simultaneous resets serialize.
+        const user = await this.eligible(manager, dto.email);
+        const question = user && await manager.findOne(SecurityQuestion, { where: { userId: user.userId },
+          select: { userId: true, answerHash: true, attempts: true, attemptWindowEndsAt: true },
+          lock: { mode: 'pessimistic_write' } });
+        if (!user || !question) { await this.passwords.checkMissingUser(dto.securityAnswer); return false; }
+        const now = Date.now();
+        if (!question.attemptWindowEndsAt || question.attemptWindowEndsAt.getTime() <= now) {
+          question.attempts = 0; question.attemptWindowEndsAt = new Date(now + 600000);
+        }
+        if (question.attempts >= 5) return false;
+        if (!await this.passwords.verify(dto.securityAnswer.trim().toLowerCase(), question.answerHash)) {
+          question.attempts++;
+          await manager.save(SecurityQuestion, question);
           return false;
         }
-        if (!await this.passwords.verify(dto.code, reset.codeHash)) {
-          reset.attempts++;
-          await manager.save(PasswordReset, reset);
-          // Return false so the failed-attempt update commits before the public 400 response.
-          return false;
-        }
-        // Recheck after hashing so a code that expired during work cannot be accepted.
-        if (reset.expiresAt.getTime() <= Date.now()) return false;
-        await manager.update(User, { userId: user.userId }, { passwordHash });
-        reset.usedAt = new Date();
-        await manager.save(PasswordReset, reset);
+        await manager.update(User, { userId: user.userId }, { passwordHash: await this.passwords.hash(dto.newPassword) });
+        question.attempts = 5;
+        question.attemptWindowEndsAt = new Date(now + 600000);
+        await manager.save(SecurityQuestion, question);
         return true;
       });
-    } catch {
-      // The transaction rolls back both the password and UsedAt on an unexpected error.
-      throw new ServiceUnavailableException('Password recovery is temporarily unavailable.');
-    }
-    if (!accepted) throw new BadRequestException('Invalid or expired verification code.');
+    } catch { throw new ServiceUnavailableException('Password recovery is temporarily unavailable.'); }
+    if (!accepted) throw new BadRequestException('Invalid recovery details or recovery temporarily locked.');
     return { message: 'Password reset successfully.' };
   }
 }

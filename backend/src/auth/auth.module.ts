@@ -1,6 +1,6 @@
+import { TokenRevocationService } from './token-revocation.service';
 import { PasswordRecoveryController } from './password-recovery.controller';
 import { PasswordRecoveryService } from './password-recovery.service';
-import { MockSmsService } from './mock-sms.service';
 import { RecoveryThrottle } from './recovery-throttle';
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
@@ -22,7 +22,7 @@ import { RolesGuard } from './guards/roles.guard';
   ],
   controllers: [AuthController, PasswordRecoveryController],
   providers: [
-    AuthService, PasswordService, PasswordRecoveryService, MockSmsService, RecoveryThrottle,
+    TokenRevocationService, AuthService, PasswordService, PasswordRecoveryService, RecoveryThrottle,
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     { provide: APP_GUARD, useClass: RolesGuard },
   ],

@@ -18,7 +18,7 @@ const { validationPipe } = require('../dist/config/validation');
 const { jwtConfig } = require('../dist/auth/jwt.config');
 
 // No AppModule, .env loading, MySQL connection, migrations, or live records.
-const records = [];
+const records = []; const questions = []; let failQuestion = false;
 let failDatabase = false;
 const repository = {
   create: data => Object.assign(new User(), data),
@@ -53,7 +53,8 @@ const repository = {
 class FakeDatabaseModule {}
 Global()(FakeDatabaseModule);
 Module({ providers: [{ provide: DataSource, useValue: {
-  options: { type: 'mysql' }, entityMetadatas: [{ target: User }], getRepository: () => repository,
+  async transaction(fn) { const count=records.length; const qcount=questions.length; try { return await fn({create:(t,v)=>Object.assign(new t(),v),save:async(t,v)=>{if(t===User)return repository.save(v);if(failQuestion)throw Error('question write failure');questions.push(v);return v}}); } catch(e) {records.length=count;questions.length=qcount;throw e;} },
+  options: { type: 'mysql' }, entityMetadatas: [{ target: User }], getRepository: t => t.name === 'RevokedToken' ? {findOneBy: async()=>null} : repository,
 } }], exports: [DataSource] })(FakeDatabaseModule);
 
 // Test-only protected routes are never imported into the application.
@@ -74,7 +75,7 @@ class TestApp {}
 Module({ imports: [ConfigModule.forRoot({ isGlobal: true, ignoreEnvFile: true }), FakeDatabaseModule, AuthModule],
   controllers: [ProtectedProbe, AppController], providers: [AppService] })(TestApp);
 let app, url, jwt, passwords;
-const patient = { fullName: 'Test Patient', email: 'patient@example.test', phoneNumber: '09123456789', password: 'test-only-passphrase' };
+const patient = { fullName: 'Test Patient', email: 'patient@example.test', phoneNumber: '09123456789', password: 'test-only-passphrase', securityQuestion:'What is the fictional phrase?', securityAnswer:'Blue Canoe' };
 async function request(path, body, token) {
   const headers = {};
   if (body !== undefined) headers['Content-Type'] = 'application/json';
@@ -97,7 +98,7 @@ before(async () => {
   url = await app.getUrl();
   jwt = app.get(JwtService); passwords = app.get(PasswordService);
 });
-beforeEach(() => { records.length=0; failDatabase=false; });
+beforeEach(() => { records.length=0; questions.length=0; failDatabase=false; failQuestion=false; });
 after(async () => { if (app) await app.close(); });
 
 test('public default endpoint still returns Hello World!', async () => {
@@ -193,3 +194,7 @@ test('JWT configuration rejects missing or short secrets', () => {
   assert.throws(()=>jwtConfig({get:()=>undefined}),/JWT_SECRET/);
   assert.throws(()=>jwtConfig({get:()=> 'short'}),/JWT_SECRET/);
 });
+
+test('registration saves a salted answer hash and question with the user',async()=>{await register();assert.equal(questions.length,1);assert.equal(questions[0].userId,records[0].userId);assert.equal(questions[0].question,patient.securityQuestion);assert.ok(await passwords.verify('blue canoe',questions[0].answerHash));assert.notEqual(questions[0].answerHash,await passwords.hash('blue canoe'));});
+test('question write failure rolls back patient registration',async()=>{failQuestion=true;assert.equal((await request('/api/v1/auth/register',patient)).status,503);assert.equal(records.length,0);assert.equal(questions.length,0);});
+test('question and answer required and bounded',async()=>{for(const patch of [{securityQuestion:undefined},{securityAnswer:undefined},{securityQuestion:' '},{securityAnswer:' '},{securityQuestion:'x'.repeat(201)},{securityAnswer:'x'.repeat(129)}])assert.equal((await request('/api/v1/auth/register',{...patient,...patch})).status,400);assert.equal(records.length,0);});

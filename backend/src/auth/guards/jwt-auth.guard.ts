@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { TokenRevocationService } from '../token-revocation.service';
 import { CanActivate, ExecutionContext, Injectable, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';
@@ -10,7 +12,8 @@ import { AuthenticatedRequest } from '../authenticated-request';
 @Injectable()
 export class JwtAuthGuard implements CanActivate {
   constructor(private readonly reflector: Reflector, private readonly jwt: JwtService,
-    @InjectRepository(User) private readonly users: Repository<User>) {}
+    @InjectRepository(User) private readonly users: Repository<User>,
+    private readonly revocations: TokenRevocationService) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     if (this.reflector.getAllAndOverride<boolean>(PUBLIC_KEY, [context.getHandler(), context.getClass()])) return true;
@@ -26,6 +29,10 @@ export class JwtAuthGuard implements CanActivate {
         throw new Error('Invalid claims');
       }
     } catch { throw new UnauthorizedException('Invalid or expired token.'); }
+
+    const hash = createHash('sha256').update(match[1]).digest('hex');
+    if (await this.revocations.isRevoked(hash)) throw new UnauthorizedException('Invalid or expired token.');
+    request.token = { hash, expiresAt: new Date(payload.exp * 1000) };
 
     let user: User | null;
     try {

@@ -34,14 +34,23 @@ export class SchedulesService {
     if (!service) throw new NotFoundException('Service not found.');
   }
 
-  findAll() {
-    return this.database(() => this.schedules.find({ order: { scheduleId: 'ASC' } }));
+  private withServiceName(schedule: Schedule) {
+    return { scheduleId: schedule.scheduleId, serviceId: schedule.serviceId,
+      serviceName: schedule.service.serviceName, scheduleDate: schedule.scheduleDate,
+      scheduleTime: schedule.scheduleTime, scheduleStatus: schedule.scheduleStatus };
+  }
+
+  async findAll(serviceId?: number) {
+    const records = await this.database(() => this.schedules.find({
+      where: serviceId === undefined ? {} : { serviceId },
+      relations: { service: true }, order: { scheduleId: 'ASC' } }));
+    return records.map(schedule => this.withServiceName(schedule));
   }
 
   async findOne(scheduleId: number) {
-    const schedule = await this.database(() => this.schedules.findOneBy({ scheduleId }));
+    const schedule = await this.database(() => this.schedules.findOne({ where: { scheduleId }, relations: { service: true } }));
     if (!schedule) throw new NotFoundException('Schedule not found.');
-    return schedule;
+    return this.withServiceName(schedule);
   }
 
   async create(dto: CreateScheduleDto) {

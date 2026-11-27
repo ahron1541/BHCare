@@ -3,8 +3,9 @@ import { ForgotPasswordDto } from './forgot-password.dto';
 
 export class ResetPasswordDto extends ForgotPasswordDto {
   @IsString()
-  @Matches(/^[0-9]{6}$/, { message: 'code must contain six digits.' })
-  code!: string;
+  @Length(1, 128)
+  @Matches(/\S/)
+  securityAnswer!: string;
 
   @IsString()
   @Length(8, 128)

@@ -1,7 +1,9 @@
+import { randomUUID } from 'node:crypto';
 import { ConflictException, Injectable, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { JwtService } from '@nestjs/jwt';
-import { Repository } from 'typeorm';
+import { DataSource, Repository } from 'typeorm';
+import { SecurityQuestion } from './entities/security-question.entity';
 import { User } from '../users/entities/user.entity';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
@@ -13,6 +15,7 @@ export class AuthService {
     @InjectRepository(User) private readonly users: Repository<User>,
     private readonly passwords: PasswordService,
     private readonly jwt: JwtService,
+    private readonly dataSource: DataSource,
   ) {}
 
   private safeUser(user: User) {
@@ -25,7 +28,15 @@ export class AuthService {
     const user = this.users.create({ fullName: dto.fullName, email: dto.email,
       phoneNumber: dto.phoneNumber, passwordHash: await this.passwords.hash(dto.password), role: 'Patient' });
     try {
-      return this.safeUser(await this.users.save(user));
+      const answerHash = await this.passwords.hash(dto.securityAnswer.trim().toLowerCase());
+      return await this.dataSource.transaction(async manager => {
+        const saved = await manager.save(User, user);
+        await manager.save(SecurityQuestion, manager.create(SecurityQuestion, {
+          userId: saved.userId, question: dto.securityQuestion.trim(), answerHash,
+          attempts: 0, attemptWindowEndsAt: null,
+        }));
+        return this.safeUser(saved);
+      });
     } catch (error) {
       // The existing unique index also handles concurrent duplicate registrations.
       if ((error as { driverError?: { code?: string }; code?: string }).driverError?.code === 'ER_DUP_ENTRY' ||
@@ -53,7 +64,7 @@ export class AuthService {
       throw new UnauthorizedException('Invalid email or password.');
     }
     return {
-      accessToken: await this.jwt.signAsync({ sub: user.userId, role: user.role }),
+      accessToken: await this.jwt.signAsync({ sub: user.userId, role: user.role, jti: randomUUID() }),
       tokenType: 'Bearer', expiresIn: 3600, user: this.safeUser(user),
     };
   }

@@ -1,221 +1,41 @@
 require('reflect-metadata');
-const { test, before, after, beforeEach } = require('node:test');
-const assert = require('node:assert/strict');
-const { randomBytes } = require('node:crypto');
-const { Module, Global } = require('@nestjs/common');
-const { NestFactory } = require('@nestjs/core');
-const { ConfigModule } = require('@nestjs/config');
-const { DataSource } = require('typeorm');
-const { AuthModule } = require('../dist/auth/auth.module');
-const { PasswordService } = require('../dist/auth/password.service');
-const { MockSmsService } = require('../dist/auth/mock-sms.service');
-const { RecoveryThrottle } = require('../dist/auth/recovery-throttle');
-const { User } = require('../dist/users/entities/user.entity');
-const { PasswordReset } = require('../dist/auth/entities/password-reset.entity');
-const { entities } = require('../dist/config/entities');
-const { validationPipe } = require('../dist/config/validation');
-const { AddPasswordReset1795651200001 } = require('../dist/migrations/1795651200001-AddPasswordReset');
+const {test,before,after,beforeEach}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');const {randomBytes}=require('node:crypto');
+const {Module,Global}=require('@nestjs/common'),{NestFactory}=require('@nestjs/core'),{ConfigModule}=require('@nestjs/config'),{DataSource}=require('typeorm');
+const {AuthModule}=require('../dist/auth/auth.module'),{PasswordService}=require('../dist/auth/password.service'),{SecurityQuestion}=require('../dist/auth/entities/security-question.entity'),{PasswordRecoveryService}=require('../dist/auth/password-recovery.service'),{RecoveryThrottle}=require('../dist/auth/recovery-throttle'),{User}=require('../dist/users/entities/user.entity'),{validationPipe}=require('../dist/config/validation');
+const id=2147483501,answer='fictional blue canoe',email='question@example.com',oldPassword='fictional-old-password',newPassword='fictional-new-password';let user,fixture,fail=false;
+let queue=Promise.resolve();
+const manager={async findOne(t,o){if(fail)throw Error('private SQL');return t===User?(user?.email===o.where.email?user:null):fixture},async save(t,v){if(fail)throw Error('private SQL');fixture=v;return v},async update(e,c,v){if(fail)throw Error('private SQL');Object.assign(user,v)}};
+const repo={createQueryBuilder(){return {addSelect(){return this},where(){return this},async getOne(){return user}}},async findOne(){return user}};
+class FakeDB{};Global()(FakeDB);Module({providers:[{provide:DataSource,useValue:{options:{type:'mysql'},entityMetadatas:[{target:User}],getRepository:t=>t===User?repo:{findOneBy:async()=>null},transaction:async(i,fn)=>{assert.equal(i,'READ COMMITTED');const previous=queue;let release;queue=new Promise(r=>release=r);await previous;const oldUser=structuredClone(user),oldFixture=structuredClone(fixture);try{return await fn(manager)}catch(e){user=oldUser;fixture=oldFixture;throw e}finally{release()}}}}],exports:[DataSource]})(FakeDB);
+process.env.JWT_SECRET=randomBytes(48).toString('hex');process.env.NODE_ENV='test';class App{};Module({imports:[ConfigModule.forRoot({isGlobal:true,ignoreEnvFile:true}),FakeDB,AuthModule]})(App);
+let app,url,store,passwords;async function post(route,body){const r=await fetch(url+'/api/v1/auth/'+route,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});const data=await r.json();assert.ok(!/answerHash|passwordHash|private SQL|demoCode/.test(JSON.stringify(data)));return {status:r.status,data}}
+const forgot=(value=email)=>post('forgot-password',{email:value});const reset=(a=answer,extra={})=>post('reset-password',{email,securityAnswer:a,newPassword,...extra});
+before(async()=>{app=await NestFactory.create(App,{logger:false});app.useGlobalPipes(validationPipe());await app.listen(0,'127.0.0.1');url=await app.getUrl();store=app.get(PasswordRecoveryService);passwords=app.get(PasswordService)});
+beforeEach(async()=>{process.env.NODE_ENV='test';fail=false;app.get(RecoveryThrottle).buckets.clear();user={userId:id,email,fullName:'Fictional Question Patient',role:'Patient',passwordHash:await passwords.hash(oldPassword)};fixture={userId:id,email,question:'What is the fictional phrase?',answerHash:await passwords.hash(answer),attempts:0,attemptWindowEndsAt:null}});after(async()=>{await app.close();});
+test('forgot returns configured question, no answer/hash/code',async()=>{const r=await forgot();assert.equal(r.status,200);assert.equal(r.data.securityQuestion,fixture.question);assert.ok(!JSON.stringify(r.data).includes(answer))});
+test('correct answer updates password hash and enables actual login handler',async()=>{assert.equal((await forgot()).status,200);assert.equal((await reset()).status,200);assert.notEqual(user.passwordHash,newPassword);assert.ok(await passwords.verify(newPassword,user.passwordHash));assert.equal((await post('login',{email,password:newPassword})).status,200);assert.equal((await post('login',{email,password:oldPassword})).status,401)});
+test('answer normalization trims and ignores case',async()=>assert.equal((await reset('  FICTIONAL BLUE CANOE  ')).status,200));
+test('incorrect answers do not update password',async()=>{const old=user.passwordHash;assert.equal((await reset('wrong')).status,400);assert.equal(user.passwordHash,old);assert.equal(fixture.attempts,1)});
+test('five wrong answers lock even correct answers; forgot cannot clear lock',async()=>{for(let i=0;i<5;i++)assert.equal((await reset('wrong')).status,400);await forgot();assert.equal((await reset()).status,400)});
+test('attempt state survives a new recovery service',async()=>{await reset('wrong');const {ConfigService}=require('@nestjs/config');const fresh=new PasswordRecoveryService(app.get(DataSource),passwords,app.get(ConfigService),app.get(RecoveryThrottle));assert.equal(fixture.attempts,1);await assert.rejects(()=>fresh.reset({email,securityAnswer:'wrong',newPassword},'127.0.0.1'));assert.equal(fixture.attempts,2)});
+test('expired attempt window permits recovery',async()=>{fixture.attempts=5;fixture.attemptWindowEndsAt=new Date(Date.now()-1);assert.equal((await reset()).status,200)});
+test('successful reset has ten-minute cooldown',async()=>{assert.equal((await reset()).status,200);assert.equal((await reset()).status,400)});
+test('concurrent resets cannot both succeed',async()=>{const r=await Promise.all([reset(),reset()]);assert.equal(r.filter(x=>x.status===200).length,1);assert.ok(r.every(x=>[200,400,503].includes(x.status)))});
+test('unknown email returns generic and reset rejects',async()=>{assert.equal((await forgot('unknown@example.com')).data.securityQuestion,undefined);assert.equal((await reset(answer,{email:'unknown@example.com'})).status,400)});
+test('privileged accounts cannot recover',async()=>{for(const patch of [{role:'Staff'},{role:'Admin'}]){const original={...user};Object.assign(user,patch);assert.equal((await forgot()).data.securityQuestion,undefined);assert.equal((await reset()).status,400);user=original}});
+test('production and absent environment disabled',async()=>{for(const value of ['production',undefined]){if(value)process.env.NODE_ENV=value;else delete process.env.NODE_ENV;assert.equal((await forgot()).status,503);assert.equal((await reset()).status,503)}});
+test('socket gate refuses remote and missing addresses',()=>{for(const address of ['203.0.113.1',undefined])assert.throws(()=>store.assertLocal(address));store.assertLocal('127.0.0.1')});
+test('invalid bodies and old code fields rejected',async()=>{for(const body of [{phoneNumber:'00000000001'},{email:'bad'},{email,code:'123456'}])assert.equal((await post('forgot-password',body)).status,400);for(const patch of [{newPassword:'short'},{securityAnswer:''},{securityAnswer:'   '},{code:'123456'}])assert.equal((await reset(answer,patch)).status,400)});
+test('rate limit applies to both endpoints',async()=>{for(let i=0;i<10;i++)await forgot('unknown@example.com');assert.equal((await forgot()).status,429);assert.equal((await reset()).status,429)});
+test('database failures and users without questions fail safely',async()=>{fail=true;assert.equal((await forgot()).status,503);assert.equal((await reset()).status,503);fail=false;fixture=null;const hash=user.passwordHash;assert.equal((await reset()).status,400);assert.equal(user.passwordHash,hash)});
 
-// No real database, .env file, delivery network, or production routes are used.
-let users=[], resets=[], tail=Promise.resolve(), transactionCalls=0, saves=0, failSaveUsed=false;
-const fixture={userId:101,fullName:'Fictional Recovery Patient',email:'fixture@example.com',phoneNumber:'00000000101',role:'Patient'};
-const oldPassword='test-only-old-password';
-const newPassword='test-only-new-password';
-const manager={
-  async find(entity, options) {
-    assert.equal(entity,User); assert.equal(options.take,2);
-    return users.filter(u=>u.phoneNumber===options.where.phoneNumber).slice(0,2).map(u=>({userId:u.userId}));
-  },
-  async findOne(entity, options) {
-    assert.equal(options.lock.mode,'pessimistic_write');
-    const item=(entity===User?users:resets).find(u=>u.userId===options.where.userId);
-    if(!item)return null;
-    const copy=structuredClone(item);
-    if(entity===PasswordReset && !options.select?.codeHash) delete copy.codeHash;
-    return copy;
-  },
-  create(entity, data) {assert.equal(entity,PasswordReset);return {...data};},
-  async save(entity, value) {
-    assert.equal(entity,PasswordReset);
-    if(value.usedAt && failSaveUsed)throw Error('simulated transaction failure');
-    const index=resets.findIndex(r=>r.userId===value.userId);
-    const row={...structuredClone(value),resetId:value.resetId||1};
-    if(index<0)resets.push(row);else resets[index]=row;
-    saves++;return row;
-  },
-  async update(entity, criteria, change) {
-    assert.equal(entity,User);assert.deepEqual(Object.keys(change),['passwordHash']);
-    const user=users.find(u=>u.userId===criteria.userId);assert.ok(user);Object.assign(user,change);
-  },
-};
-const repository={
-  createQueryBuilder() {
-    let email;
-    return {addSelect(){return this;},where(_sql,params){email=params.email;return this;},async getOne(){return users.find(u=>u.email===email)||null;}};
-  },
-};
-const fakeDataSource={
-  options:{type:'mysql'},entityMetadatas:[{target:User}],getRepository:()=>repository,
-  transaction(isolation, work) {
-    assert.equal(isolation,'READ COMMITTED');transactionCalls++;
-    // Serialize as the application's user-row lock does, and simulate transaction rollback.
-    const pending=tail.then(async()=>{
-      const snapshot=structuredClone({users,resets});
-      try{return await work(manager);}catch(error){users=snapshot.users;resets=snapshot.resets;throw error;}
-    });
-    tail=pending.catch(()=>{});return pending;
-  },
-};
-class FakeDatabaseModule {}
-Global()(FakeDatabaseModule);
-Module({providers:[{provide:DataSource,useValue:fakeDataSource}],exports:[DataSource]})(FakeDatabaseModule);
-process.env.JWT_SECRET=randomBytes(48).toString('hex');
-process.env.NODE_ENV='test';
-process.env.PASSWORD_RECOVERY_MODE='mock';
-process.env.PASSWORD_RECOVERY_TEST_USER_IDS='101';
-class TestApp {}
-Module({imports:[ConfigModule.forRoot({isGlobal:true,ignoreEnvFile:true}),FakeDatabaseModule,AuthModule]})(TestApp);
-let app,url,passwords,sms,throttle;
-async function post(path,body) {
-  const response=await fetch(url+'/api/v1/auth/'+path,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
-  return {status:response.status,data:await response.json()};
+for(const domain of ['gmail.com','yahoo.com','outlook.com']) {
+  test('registered Patient recovery accepts '+domain+' in local testing',async()=>{
+    const registeredEmail='fictional-classroom@'+domain;user.email=registeredEmail;
+    const question=await forgot(registeredEmail);assert.equal(question.status,200);assert.equal(question.data.securityQuestion,fixture.question);
+    assert.equal((await reset(answer,{email:registeredEmail})).status,200);
+    assert.ok(await passwords.verify(newPassword,user.passwordHash));
+    assert.equal((await post('login',{email:registeredEmail,password:newPassword})).status,200);
+    assert.equal((await reset(answer,{email:registeredEmail})).status,400);
+  });
 }
-const forgot=(phoneNumber=fixture.phoneNumber)=>post('forgot-password',{phoneNumber});
-const reset=(code,phoneNumber=fixture.phoneNumber)=>post('reset-password',{phoneNumber,code,newPassword});
-async function issue() {
-  assert.equal((await forgot()).status,200);
-  const code=sms.takeCodeForTesting(101);assert.ok(typeof code==='string' && /^[0-9]{6}$/.test(code));return code;
-}
-const wrongFor=code=>code==='000000'?'000001':'000000';
-before(async()=>{
-  app=await NestFactory.create(TestApp,{logger:false});app.useGlobalPipes(validationPipe());
-  await app.listen(0,'127.0.0.1');url=await app.getUrl();passwords=app.get(PasswordService);sms=app.get(MockSmsService);throttle=app.get(RecoveryThrottle);
-});
-beforeEach(async()=>{
-  process.env.NODE_ENV='test';process.env.PASSWORD_RECOVERY_MODE='mock';process.env.PASSWORD_RECOVERY_TEST_USER_IDS='101';
-  users=[{...fixture,passwordHash:await passwords.hash(oldPassword)}];resets=[];transactionCalls=0;saves=0;failSaveUsed=false;
-  throttle.buckets.clear();sms.outbox.clear();
-});
-after(async()=>{if(app)await app.close();});
-
-test('recovery disabled by default and real-SMS mode cannot be enabled',async()=>{
-  for(const mode of [undefined,'disabled','real-sms']) {
-    if(mode===undefined)delete process.env.PASSWORD_RECOVERY_MODE;else process.env.PASSWORD_RECOVERY_MODE=mode;
-    assert.equal((await forgot()).status,503);assert.equal((await reset('000000')).status,503);
-  }
-  assert.equal(transactionCalls,0);
-});
-test('mock requires development/test environment and a nonempty explicit allowlist',async()=>{
-  process.env.NODE_ENV='production';assert.equal((await forgot()).status,503);assert.equal((await reset('000000')).status,503);
-  process.env.NODE_ENV='test';process.env.PASSWORD_RECOVERY_TEST_USER_IDS='';assert.equal((await forgot()).status,503);
-  assert.equal(transactionCalls,0);
-});
-test('request prepares a six-digit code, a salted hash, and a ten-minute expiry without response disclosure',async()=>{
-  const start=Date.now();const response=await forgot();assert.equal(response.status,200);
-  assert.deepEqual(Object.keys(response.data).sort(),['delivery','message']);assert.equal(response.data.delivery,'development-mock');
-  const code=sms.takeCodeForTesting(101);assert.ok(typeof code==='string' && /^[0-9]{6}$/.test(code));
-  assert.equal(resets.length,1);assert.equal(resets[0].attempts,0);assert.equal(resets[0].usedAt,null);
-  assert.ok(resets[0].codeHash!==code && resets[0].codeHash.startsWith('scrypt$'));
-  assert.equal(await passwords.verify(code,resets[0].codeHash),true);
-  assert.ok(resets[0].expiresAt.getTime()>=start+600000 && resets[0].expiresAt.getTime()<=Date.now()+600000);
-});
-test('unknown phone has the same generic response and creates no reset',async()=>{
-  const unknown=await forgot('00000000999');assert.equal(resets.length,0);
-  const known=await forgot();assert.deepEqual(unknown,known);
-});
-test('shared phone numbers receive a generic response without selecting an account',async()=>{
-  users.push({...fixture,userId:102,email:'second@example.com'});assert.equal((await forgot()).status,200);
-  assert.equal(resets.length,0);assert.equal((await reset('000000')).status,400);
-});
-test('nonallowlisted, nonfixture, and privileged users cannot use mock recovery',async()=>{
-  process.env.PASSWORD_RECOVERY_TEST_USER_IDS='999';assert.equal((await forgot()).status,200);assert.equal(resets.length,0);
-  process.env.PASSWORD_RECOVERY_TEST_USER_IDS='101';users[0].email='person@real-domain.test';await forgot();assert.equal(resets.length,0);
-  users[0].email=fixture.email;users[0].role='Admin';await forgot();assert.equal(resets.length,0);
-});
-test('repeat code requests do not replace an active code or erase failed attempts',async()=>{
-  const code=await issue();await reset(wrongFor(code));const original=resets[0].codeHash;
-  assert.equal((await forgot()).status,200);assert.ok(resets[0].codeHash===original);assert.equal(resets[0].attempts,1);
-  assert.equal(sms.takeCodeForTesting(101),undefined);
-});
-test('expired challenge may be replaced while keeping one reset row per user',async()=>{
-  await issue();const hash=resets[0].codeHash;resets[0].expiresAt=new Date(Date.now()-1);resets[0].attempts=5;
-  await issue();assert.equal(resets.length,1);assert.ok(resets[0].codeHash!==hash);assert.equal(resets[0].attempts,0);
-});
-test('correct code hashes the new password, marks used, and enables login with the new password only',async()=>{
-  const code=await issue();const response=await reset(code);assert.equal(response.status,200);
-  assert.deepEqual(Object.keys(response.data),['message']);assert.ok(resets[0].usedAt instanceof Date);
-  assert.ok(users[0].passwordHash!==newPassword);assert.equal(await passwords.verify(newPassword,users[0].passwordHash),true);
-  assert.equal((await post('login',{email:fixture.email,password:oldPassword})).status,401);
-  assert.equal((await post('login',{email:fixture.email,password:newPassword})).status,200);
-});
-test('wrong code increments attempts and unknown phone receives the same invalid-code response',async()=>{
-  const code=await issue();const wrong=await reset(wrongFor(code));assert.equal(wrong.status,400);assert.equal(resets[0].attempts,1);
-  const unknown=await reset(wrongFor(code),'00000000999');assert.deepEqual(unknown,wrong);
-  assert.equal(await passwords.verify(oldPassword,users[0].passwordHash),true);
-});
-test('five failures block even the correct code and resends cannot reset the counter',async()=>{
-  const code=await issue();for(let i=0;i<5;i++)assert.equal((await reset(wrongFor(code))).status,400);
-  assert.equal(resets[0].attempts,5);assert.equal((await reset(code)).status,400);
-  await forgot();assert.equal(resets[0].attempts,5);assert.equal(sms.takeCodeForTesting(101),undefined);
-});
-test('expired codes are rejected without changing the password',async()=>{
-  const code=await issue();resets[0].expiresAt=new Date(Date.now());assert.equal((await reset(code)).status,400);
-  assert.equal(await passwords.verify(oldPassword,users[0].passwordHash),true);assert.equal(resets[0].usedAt,null);
-});
-test('used codes cannot be reused and a used challenge cannot be immediately reissued',async()=>{
-  const code=await issue();assert.equal((await reset(code)).status,200);const hash=users[0].passwordHash;
-  assert.equal((await reset(code)).status,400);assert.ok(users[0].passwordHash===hash);
-  await forgot();assert.equal(sms.takeCodeForTesting(101),undefined);
-});
-test('simultaneous correct resets succeed only once with serialized transactions',async()=>{
-  const code=await issue();const results=await Promise.all([reset(code),reset(code)]);
-  assert.deepEqual(results.map(r=>r.status).sort(),[200,400]);assert.ok(resets[0].usedAt);
-});
-test('simultaneous requests issue only one active challenge',async()=>{
-  const responses=await Promise.all([forgot(),forgot()]);assert.ok(responses.every(r=>r.status===200));
-  assert.equal(resets.length,1);assert.equal(saves,1);
-});
-test('invalid phones, code formats, passwords, and extra fields return 400 without DB work',async()=>{
-  for(const body of [{},{phoneNumber:'abc'},{phoneNumber:'1'.repeat(16)},{phoneNumber:fixture.phoneNumber,code:'123456'}]) {
-    assert.equal((await post('forgot-password',body)).status,400);
-  }
-  for(const patch of [{code:'12345'},{code:123456},{newPassword:'short'},{newPassword:' '.repeat(10)},
-    {newPassword:'x'.repeat(129)},{newPassword:123},{role:'Admin'},{phoneNumber:'abc'}]) {
-    assert.equal((await post('reset-password',{phoneNumber:fixture.phoneNumber,code:'123456',newPassword,...patch})).status,400);
-  }
-  assert.equal(transactionCalls,0);
-});
-test('client request cap is shared by both recovery endpoints and does not depend on account existence',async()=>{
-  for(let i=0;i<10;i++)assert.equal((await forgot('00000000999')).status,200);
-  assert.equal((await forgot()).status,429);assert.equal((await reset('000000')).status,429);assert.equal(resets.length,0);
-  for(const bucket of throttle.buckets.values())bucket.until=Date.now()-1;
-  assert.equal((await forgot('00000000999')).status,200);
-});
-test('transaction failure restores both the old password and unused code; no internal details returned',async()=>{
-  const code=await issue();const oldHash=users[0].passwordHash;failSaveUsed=true;
-  const response=await reset(code);assert.equal(response.status,503);assert.equal(response.data.message,'Password recovery is temporarily unavailable.');
-  assert.ok(users[0].passwordHash===oldHash);assert.equal(resets[0].usedAt,null);
-});
-test('mock outbox is in-process/test-only and expired messages cannot be read',async()=>{
-  await forgot();process.env.NODE_ENV='development';assert.throws(()=>sms.takeCodeForTesting(101));
-  process.env.NODE_ENV='test';for(const message of sms.outbox.values())message.expiresAt=Date.now()-1;
-  assert.equal(sms.takeCodeForTesting(101),undefined);
-});
-test('offline metadata and migration checks cover only the six-field recovery table',async()=>{
-  const source=new DataSource({type:'mysql',database:'offline_test',entities,synchronize:false,dropSchema:false,migrationsRun:false});
-  await source.buildMetadatas(); // Build metadata only: never initialize a connection.
-  const metadata=source.getMetadata(PasswordReset);
-  assert.deepEqual(metadata.columns.map(c=>c.databaseName),['ResetID','UserID','CodeHash','ExpiresAt','UsedAt','Attempts']);
-  assert.equal(metadata.primaryColumns[0].isGenerated,true);assert.equal(metadata.findColumnWithPropertyName('codeHash').isSelect,false);
-  assert.equal(metadata.findColumnWithPropertyName('usedAt').isNullable,true);
-  assert.equal(metadata.indices[0].isUnique,true);assert.equal(metadata.foreignKeys[0].referencedEntityMetadata.tableName,'users');
-  assert.equal(metadata.foreignKeys[0].onDelete,'RESTRICT');
-  const migration=new AddPasswordReset1795651200001();const queries=[];
-  await migration.up({hasTable:async name=>name==='users',query:async sql=>queries.push(sql)});
-  assert.equal(queries.length,1);assert.match(queries[0],/^CREATE TABLE `password_resets`/);
-  assert.ok(!/\b(DROP|DELETE|UPDATE|INSERT|ALTER)\b/.test(queries[0].replace('ON DELETE RESTRICT ON UPDATE RESTRICT','')));
-  let writes=0;
-  await assert.rejects(migration.up({hasTable:async()=>true,query:async()=>{writes++;}}),/already exists/);
-  await assert.rejects(migration.up({hasTable:async()=>false,query:async()=>{writes++;}}),/missing/);
-  assert.equal(writes,0);
-});

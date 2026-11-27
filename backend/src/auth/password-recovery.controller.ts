@@ -11,14 +11,14 @@ export class PasswordRecoveryController {
   @Public()
   @Post('forgot-password')
   @HttpCode(HttpStatus.OK)
-  forgot(@Body() dto: ForgotPasswordDto, @Req() request: { ip?: string }) {
-    return this.recovery.forgot(dto.phoneNumber, request.ip ?? 'unknown');
+  forgot(@Body() dto: ForgotPasswordDto, @Req() request: { ip?: string; socket?: { remoteAddress?: string } }) {
+    return this.recovery.forgot(dto.email, request.socket?.remoteAddress ?? 'unknown');
   }
 
   @Public()
   @Post('reset-password')
   @HttpCode(HttpStatus.OK)
-  reset(@Body() dto: ResetPasswordDto, @Req() request: { ip?: string }) {
-    return this.recovery.reset(dto, request.ip ?? 'unknown');
+  reset(@Body() dto: ResetPasswordDto, @Req() request: { socket?: { remoteAddress?: string } }) {
+    return this.recovery.reset(dto, request.socket?.remoteAddress ?? 'unknown');
   }
 }

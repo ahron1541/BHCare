@@ -24,7 +24,7 @@ const services={
  async update({serviceId},data){guard();const r=records.find(r=>r.serviceId===serviceId);if(r)Object.assign(r,data);return {affected:r?1:0};},
  async delete({serviceId}){guard();if(linked.has(serviceId))throw {driverError:{code:'ER_ROW_IS_REFERENCED_2'}};const n=records.length;records=records.filter(r=>r.serviceId!==serviceId);return {affected:n-records.length};},
 };
-class FakeDB{};Global()(FakeDB);Module({providers:[{provide:DataSource,useValue:{options:{type:'mysql'},entityMetadatas:[{target:User},{target:Service}],getRepository:t=>t===Service?services:{findOne:async o=>users.find(u=>u.userId===o.where.userId)}}}],exports:[DataSource]})(FakeDB);
+class FakeDB{};Global()(FakeDB);Module({providers:[{provide:DataSource,useValue:{options:{type:'mysql'},entityMetadatas:[{target:User},{target:Service}],getRepository:t=>t.name==='RevokedToken'?{findOneBy:async()=>null}:t===Service?services:{findOne:async o=>users.find(u=>u.userId===o.where.userId)}}}],exports:[DataSource]})(FakeDB);
 process.env.JWT_SECRET=randomBytes(48).toString('hex');
 class TestApp{};Module({imports:[ConfigModule.forRoot({isGlobal:true,ignoreEnvFile:true}),FakeDB,AuthModule,ServicesModule]})(TestApp);
 let app,url,tokens;

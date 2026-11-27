@@ -1,0 +1,998 @@
+{
+  "info": {
+    "name": "BHCare — ITEC 116 API Collection",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "BHCare REST API. Local development recovery is for registered Patient accounts with @example.com emails only. Register includes a security question and answer. No manual allowlist or files. Recovery is not production-safe. Never export filled secrets."
+  },
+  "item": [
+    {
+      "name": "Authentication",
+      "item": [
+        {
+          "name": "Register fictional Patient",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "noauth"
+            },
+            "url": "{{baseUrl}}/api/v1/auth/register",
+            "description": "Use a newly registered fictional Patient with an @example.com email on localhost in npm run start:dev. Existing users without a registered question cannot recover. Answers are case-insensitive with outer whitespace trimmed. Reset has a ten-minute cooldown. Keep answers and passwords private.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"fullName\": \"{{patientName}}\",\n  \"email\": \"{{patientEmail}}\",\n  \"phoneNumber\": \"{{patientPhone}}\",\n  \"password\": \"{{patientPassword}}\",\n  \"securityQuestion\": \"{{securityQuestion}}\",\n  \"securityAnswer\": \"{{securityAnswer}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const expected = Number(pm.environment.get('expectedStatus') || 201);",
+                  "pm.test('Expected HTTP status', function () { pm.response.to.have.status(expected); });",
+                  "pm.test('No internal secret fields in response', function () { const text=pm.response.text(); pm.expect(/\"(?:passwordHash|codeHash|password|newPassword|code|jwtSecret)\"\\s*:/i.test(text)).to.eql(false); });",
+                  "if (pm.response.code === 201) pm.environment.set('userId', pm.response.json().userId);"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Login and save selected role token",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "noauth"
+            },
+            "url": "{{baseUrl}}/api/v1/auth/login",
+            "description": "Reuse this request with loginRole=patient, otherPatient, staff, or admin. The pre-request script reads that role’s local email/password.\n\nExpected HTTP 200.\nNegative cases: 401 wrong credentials (same response for unknown email); 400 malformed body.\nSet expectedStatus for deliberate negative tests; clear afterward.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{loginEmail}}\",\n  \"password\": \"{{loginPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const role=pm.environment.get('loginRole') || 'patient';",
+                  "if (!['patient','otherPatient','staff','admin'].includes(role)) throw new Error('Choose a valid loginRole.');",
+                  "pm.variables.set('loginEmail',pm.environment.get(role+'Email'));",
+                  "pm.variables.set('loginPassword',pm.environment.get(role+'Password'));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const expected = Number(pm.environment.get('expectedStatus') || 200);",
+                  "pm.test('Expected HTTP status', function () { pm.response.to.have.status(expected); });",
+                  "pm.test('No internal secret fields in response', function () { const text=pm.response.text(); pm.expect(/\"(?:passwordHash|codeHash|password|newPassword|code|jwtSecret)\"\\s*:/i.test(text)).to.eql(false); });",
+                  "if (pm.response.code === 200) { const role=pm.environment.get('loginRole') || 'patient'; const data=pm.response.json(); const expectedRole={patient:'Patient',otherPatient:'Patient',staff:'Staff',admin:'Admin'}[role]; pm.test('Expected account role',()=>pm.expect(data.user.role).to.eql(expectedRole)); if (data.user.role===expectedRole) pm.environment.set(role+'Token',data.accessToken); }"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Forgot password — fictional security question",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "noauth"
+            },
+            "url": "{{baseUrl}}/api/v1/auth/forgot-password",
+            "description": "Use a newly registered fictional Patient with an @example.com email on localhost in npm run start:dev. Existing users without a registered question cannot recover. Answers are case-insensitive with outer whitespace trimmed. Reset has a ten-minute cooldown. Keep answers and passwords private.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{patientEmail}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const expected = Number(pm.environment.get('expectedStatus') || 200);",
+                  "pm.test('Expected HTTP status', () => pm.response.to.have.status(expected));",
+                  "pm.test('No recovery secrets in response', () => pm.expect(/\"(?:answerHash|securityAnswer|passwordHash|codeHash|demoCode)\"\\s*:/i.test(pm.response.text())).to.eql(false));",
+                  "pm.environment.unset('securityQuestion'); if (pm.response.code === 200 && pm.response.json().securityQuestion) pm.environment.set('securityQuestion', pm.response.json().securityQuestion);"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Reset password — fictional security answer",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "noauth"
+            },
+            "url": "{{baseUrl}}/api/v1/auth/reset-password",
+            "description": "Use a newly registered fictional Patient with an @example.com email on localhost in npm run start:dev. Existing users without a registered question cannot recover. Answers are case-insensitive with outer whitespace trimmed. Reset has a ten-minute cooldown. Keep answers and passwords private.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{patientEmail}}\",\n  \"securityAnswer\": \"{{securityAnswer}}\",\n  \"newPassword\": \"{{newPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const expected = Number(pm.environment.get('expectedStatus') || 200);",
+                  "pm.test('Expected HTTP status', () => pm.response.to.have.status(expected));",
+                  "pm.test('No recovery secrets in response', () => pm.expect(/\"(?:answerHash|securityAnswer|passwordHash|codeHash|demoCode)\"\\s*:/i.test(pm.response.text())).to.eql(false));",
+                  "if (pm.response.code === 200) pm.environment.set('patientPassword', pm.environment.get('newPassword'));"
+                ]
+              }
+            }
+          ],
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Users",
+      "item": [
+        {
+          "name": "View my profile",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{patientToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/api/v1/users/me",
+            "description": "All authenticated roles may read their own profile. To demonstrate Staff/Admin self-profile, select its token in Authorization.\n\nExpected HTTP 200.\nNegative cases: 401 missing/invalid JWT; query userId cannot change identity.\nSet expectedStatus for deliberate negative tests; clear afterward."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const expected = Number(pm.environment.get('expectedStatus') || 200);",
+                  "pm.test('Expected HTTP status', function () { pm.response.to.have.status(expected); });",
+                  "pm.test('No internal secret fields in response', function () { const text=pm.response.text(); pm.expect(/\"(?:passwordHash|codeHash|password|newPassword|code|jwtSecret)\"\\s*:/i.test(text)).to.eql(false); });"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Admin list users",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/api/v1/users",
+            "description": "Admin only. Returns safe account fields, no hashes.\n\nExpected HTTP 200.\nNegative cases: 401 missing/invalid JWT; Patient/Staff 403.\nSet expectedStatus for deliberate negative tests; clear afterward."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const expected = Number(pm.environment.get('expectedStatus') || 200);",
+                  "pm.test('Expected HTTP status', function () { pm.response.to.have.status(expected); });",
+                  "pm.test('No internal secret fields in response', function () { const text=pm.response.text(); pm.expect(/\"(?:passwordHash|codeHash|password|newPassword|code|jwtSecret)\"\\s*:/i.test(text)).to.eql(false); });"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Admin view user",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/api/v1/users/{{userId}}",
+            "description": "Admin only, including ID-based reads of their own account. userId is captured at registration.\n\nExpected HTTP 200.\nNegative cases: 400 invalid positive integer; 404 absent account; Patient/Staff 403; no JWT 401.\nSet expectedStatus for deliberate negative tests; clear afterward."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const expected = Number(pm.environment.get('expectedStatus') || 200);",
+                  "pm.test('Expected HTTP status', function () { pm.response.to.have.status(expected); });",
+                  "pm.test('No internal secret fields in response', function () { const text=pm.response.text(); pm.expect(/\"(?:passwordHash|codeHash|password|newPassword|code|jwtSecret)\"\\s*:/i.test(text)).to.eql(false); });"
+                ]
+              }
+            }
+          ],
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Services",
+      "item": [
+        {
+          "name": "Create service",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{staffToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/api/v1/services",
+            "description": "Staff/Admin only. Name is trimmed, required, max 100 characters.\n\nExpected HTTP 201.\nNegative cases: 400 missing/invalid/extra fields; 401 no JWT; 403 Patient.\nSet expectedStatus for deliberate negative tests; clear afterward.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"serviceName\":\"{{serviceName}}\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const expected = Number(pm.environment.get('expectedStatus') || 201);",
+                  "pm.test('Expected HTTP status', function () { pm.response.to.have.status(expected); });",
+                  "pm.test('No internal secret fields in response', function () { const text=pm.response.text(); pm.expect(/\"(?:passwordHash|codeHash|password|newPassword|code|jwtSecret)\"\\s*:/i.test(text)).to.eql(false); });",
+                  "if (pm.response.code === 201) pm.environment.set('serviceId', pm.response.json().serviceId);"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "List services",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{patientToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/api/v1/services",
+            "description": "Patient, Staff and Admin may read; empty array is valid.\n\nExpected HTTP 200.\nNegative cases: 401 missing/invalid JWT.\nSet expectedStatus for deliberate negative tests; clear afterward."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const expected = Number(pm.environment.get('expectedStatus') || 200);",
+                  "pm.test('Expected HTTP status', function () { pm.response.to.have.status(expected); });",
+                  "pm.test('No internal secret fields in response', function () { const text=pm.response.text(); pm.expect(/\"(?:passwordHash|codeHash|password|newPassword|code|jwtSecret)\"\\s*:/i.test(text)).to.eql(false); });"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "View service",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{patientToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/api/v1/services/{{serviceId}}",
+            "description": "Read an existing record using the captured ID.\n\nExpected HTTP 200.\nNegative cases: 400 invalid ID; 404 missing record; 401 no JWT.\nSet expectedStatus for deliberate negative tests; clear afterward."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const expected = Number(pm.environment.get('expectedStatus') || 200);",
+                  "pm.test('Expected HTTP status', function () { pm.response.to.have.status(expected); });",
+                  "pm.test('No internal secret fields in response', function () { const text=pm.response.text(); pm.expect(/\"(?:passwordHash|codeHash|password|newPassword|code|jwtSecret)\"\\s*:/i.test(text)).to.eql(false); });"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Update service",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{staffToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/api/v1/services/{{serviceId}}",
+            "description": "Staff/Admin only. Supply serviceName.\n\nExpected HTTP 200.\nNegative cases: 400 empty/invalid/unknown fields; 404 missing record; 403 Patient; 401 no JWT.\nSet expectedStatus for deliberate negative tests; clear afterward.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"serviceName\":\"{{updatedServiceName}}\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const expected = Number(pm.environment.get('expectedStatus') || 200);",
+                  "pm.test('Expected HTTP status', function () { pm.response.to.have.status(expected); });",
+                  "pm.test('No internal secret fields in response', function () { const text=pm.response.text(); pm.expect(/\"(?:passwordHash|codeHash|password|newPassword|code|jwtSecret)\"\\s*:/i.test(text)).to.eql(false); });"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Delete unreferenced service",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{staffToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/api/v1/services/{{deleteServiceId}}",
+            "description": "Use a separate disposable fixture ID. Delete disposable schedule before its service. Do not point at the booking record.\n\nExpected HTTP 204.\nNegative cases: 409 referenced by a schedule; 404 missing; 400 invalid ID; 403 Patient; 401 no JWT.\nSet expectedStatus for deliberate negative tests; clear afterward."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const expected = Number(pm.environment.get('expectedStatus') || 204);",
+                  "pm.test('Expected HTTP status', function () { pm.response.to.have.status(expected); });",
+                  "pm.test('No internal secret fields in response', function () { const text=pm.response.text(); pm.expect(/\"(?:passwordHash|codeHash|password|newPassword|code|jwtSecret)\"\\s*:/i.test(text)).to.eql(false); });",
+                  "if (pm.response.code === 204) pm.test('Empty deletion response', function () { pm.expect(pm.response.text()).to.eql(''); });"
+                ]
+              }
+            }
+          ],
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Schedules",
+      "item": [
+        {
+          "name": "Create schedule",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{staffToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/api/v1/schedules",
+            "description": "Staff/Admin only. Existing service required. DATE YYYY-MM-DD; TIME HH:mm:ss; status Available or Unavailable. No capacity/duplicate restrictions.\n\nExpected HTTP 201.\nNegative cases: 400 missing/invalid/extra fields; 401 no JWT; 403 Patient. 404 missing service.\nSet expectedStatus for deliberate negative tests; clear afterward.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"serviceId\":{{serviceId}},\"scheduleDate\":\"{{scheduleDate}}\",\"scheduleTime\":\"{{scheduleTime}}\",\"scheduleStatus\":\"Available\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const expected = Number(pm.environment.get('expectedStatus') || 201);",
+                  "pm.test('Expected HTTP status', function () { pm.response.to.have.status(expected); });",
+                  "pm.test('No internal secret fields in response', function () { const text=pm.response.text(); pm.expect(/\"(?:passwordHash|codeHash|password|newPassword|code|jwtSecret)\"\\s*:/i.test(text)).to.eql(false); });",
+                  "if (pm.response.code === 201) pm.environment.set('scheduleId', pm.response.json().scheduleId);"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "List schedules",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{patientToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/api/v1/schedules",
+            "description": "Patient, Staff and Admin may read; empty array is valid.\n\nExpected HTTP 200.\nNegative cases: 401 missing/invalid JWT.\nSet expectedStatus for deliberate negative tests; clear afterward."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const expected = Number(pm.environment.get('expectedStatus') || 200);",
+                  "pm.test('Expected HTTP status', function () { pm.response.to.have.status(expected); });",
+                  "pm.test('No internal secret fields in response', function () { const text=pm.response.text(); pm.expect(/\"(?:passwordHash|codeHash|password|newPassword|code|jwtSecret)\"\\s*:/i.test(text)).to.eql(false); });"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "View schedule",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{patientToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/api/v1/schedules/{{scheduleId}}",
+            "description": "Read an existing record using the captured ID.\n\nExpected HTTP 200.\nNegative cases: 400 invalid ID; 404 missing record; 401 no JWT.\nSet expectedStatus for deliberate negative tests; clear afterward."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const expected = Number(pm.environment.get('expectedStatus') || 200);",
+                  "pm.test('Expected HTTP status', function () { pm.response.to.have.status(expected); });",
+                  "pm.test('No internal secret fields in response', function () { const text=pm.response.text(); pm.expect(/\"(?:passwordHash|codeHash|password|newPassword|code|jwtSecret)\"\\s*:/i.test(text)).to.eql(false); });"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Update schedule",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{staffToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/api/v1/schedules/{{scheduleId}}",
+            "description": "Staff/Admin only. Partial update; supply at least one valid schedule field. Omitted fields remain unchanged. Keep the booking schedule Available.\n\nExpected HTTP 200.\nNegative cases: 400 empty/invalid/unknown fields; 404 missing record or service; 403 Patient; 401 no JWT.\nSet expectedStatus for deliberate negative tests; clear afterward.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"scheduleTime\":\"{{updatedScheduleTime}}\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const expected = Number(pm.environment.get('expectedStatus') || 200);",
+                  "pm.test('Expected HTTP status', function () { pm.response.to.have.status(expected); });",
+                  "pm.test('No internal secret fields in response', function () { const text=pm.response.text(); pm.expect(/\"(?:passwordHash|codeHash|password|newPassword|code|jwtSecret)\"\\s*:/i.test(text)).to.eql(false); });"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Delete unreferenced schedule",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{staffToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/api/v1/schedules/{{deleteScheduleId}}",
+            "description": "Use a separate disposable fixture ID. Delete disposable schedule before its service. Do not point at the booking record.\n\nExpected HTTP 204.\nNegative cases: 409 referenced by an appointment; 404 missing; 400 invalid ID; 403 Patient; 401 no JWT.\nSet expectedStatus for deliberate negative tests; clear afterward."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const expected = Number(pm.environment.get('expectedStatus') || 204);",
+                  "pm.test('Expected HTTP status', function () { pm.response.to.have.status(expected); });",
+                  "pm.test('No internal secret fields in response', function () { const text=pm.response.text(); pm.expect(/\"(?:passwordHash|codeHash|password|newPassword|code|jwtSecret)\"\\s*:/i.test(text)).to.eql(false); });",
+                  "if (pm.response.code === 204) pm.test('Empty deletion response', function () { pm.expect(pm.response.text()).to.eql(''); });"
+                ]
+              }
+            }
+          ],
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Appointments",
+      "item": [
+        {
+          "name": "Patient book appointment",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{patientToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/api/v1/appointments",
+            "description": "Patient Bearer token required. Choose an existing Available schedule from GET /api/v1/schedules?serviceId={{serviceId}}; results include serviceName. Example: {\"serviceId\":1,\"scheduleDate\":\"2028-02-29\",\"scheduleTime\":\"09:00:00\"}. Use exact DATE and HH:mm:ss values. Alternatively send {\"scheduleId\":1}. Never combine both formats or send userId. Missing match:404; unavailable or multiple matches:409. For duplicate schedules, choose scheduleId explicitly.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"serviceId\": {{serviceId}},\n  \"scheduleDate\": \"{{scheduleDate}}\",\n  \"scheduleTime\": \"{{scheduleTime}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const expected = Number(pm.environment.get('expectedStatus') || 201);",
+                  "pm.test('Expected HTTP status', function () { pm.response.to.have.status(expected); });",
+                  "pm.test('No internal secret fields in response', function () { const text=pm.response.text(); pm.expect(/\"(?:passwordHash|codeHash|password|newPassword|code|jwtSecret)\"\\s*:/i.test(text)).to.eql(false); });",
+                  "if (pm.response.code === 201) pm.environment.set('appointmentId', pm.response.json().appointmentId);"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "List my appointments",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{patientToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/api/v1/appointments",
+            "description": "Patient sees only own appointments. Use Staff/Admin token to view all.\n\nExpected HTTP 200.\nNegative cases: 401 no/invalid JWT; userId query parameter cannot bypass ownership.\nSet expectedStatus for deliberate negative tests; clear afterward."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const expected = Number(pm.environment.get('expectedStatus') || 200);",
+                  "pm.test('Expected HTTP status', function () { pm.response.to.have.status(expected); });",
+                  "pm.test('No internal secret fields in response', function () { const text=pm.response.text(); pm.expect(/\"(?:passwordHash|codeHash|password|newPassword|code|jwtSecret)\"\\s*:/i.test(text)).to.eql(false); });"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "View appointment",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{patientToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/api/v1/appointments/{{appointmentId}}",
+            "description": "Patient reads own; Staff/Admin can read any. For ownership test keep this ID but use otherPatientToken.\n\nExpected HTTP 200.\nNegative cases: 404 absent or another Patient’s record; 400 invalid ID; 401 no JWT.\nSet expectedStatus for deliberate negative tests; clear afterward."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const expected = Number(pm.environment.get('expectedStatus') || 200);",
+                  "pm.test('Expected HTTP status', function () { pm.response.to.have.status(expected); });",
+                  "pm.test('No internal secret fields in response', function () { const text=pm.response.text(); pm.expect(/\"(?:passwordHash|codeHash|password|newPassword|code|jwtSecret)\"\\s*:/i.test(text)).to.eql(false); });"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Update appointment status",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{staffToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/api/v1/appointments/{{appointmentId}}",
+            "description": "Default appointmentStatus=Confirmed. Staff/Admin: Pending → Confirmed/Cancelled; Confirmed → Completed/Cancelled. For Patient cancellation use patientToken and Cancelled. No terminal reopen, owner/schedule changes or DELETE.\n\nExpected HTTP 200.\nNegative cases: 409 invalid/repeated/terminal transition; Patient confirm/complete 403; inaccessible record 404; invalid/extra fields 400; no JWT 401.\nSet expectedStatus for deliberate negative tests; clear afterward.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"appointmentStatus\":\"{{appointmentStatus}}\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const expected = Number(pm.environment.get('expectedStatus') || 200);",
+                  "pm.test('Expected HTTP status', function () { pm.response.to.have.status(expected); });",
+                  "pm.test('No internal secret fields in response', function () { const text=pm.response.text(); pm.expect(/\"(?:passwordHash|codeHash|password|newPassword|code|jwtSecret)\"\\s*:/i.test(text)).to.eql(false); });"
+                ]
+              }
+            }
+          ],
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Notifications",
+      "item": [
+        {
+          "name": "Read notification records",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{patientToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/api/v1/notifications",
+            "description": "Reads existing Confirmation/Reminder records only. Patient sees only events linked to own appointments; Staff/Admin see all. Empty list is valid. No message is sent by this request. Synthetic test fixtures are not delivered SMS or reminder evidence.\n\nExpected HTTP 200.\nNegative cases: 401 missing/invalid JWT; query parameters cannot expand Patient ownership.\nSet expectedStatus for deliberate negative tests; clear afterward."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const expected = Number(pm.environment.get('expectedStatus') || 200);",
+                  "pm.test('Expected HTTP status', function () { pm.response.to.have.status(expected); });",
+                  "pm.test('No internal secret fields in response', function () { const text=pm.response.text(); pm.expect(/\"(?:passwordHash|codeHash|password|newPassword|code|jwtSecret)\"\\s*:/i.test(text)).to.eql(false); });"
+                ]
+              }
+            }
+          ],
+          "response": []
+        }
+      ]
+    }
+  ]
+}

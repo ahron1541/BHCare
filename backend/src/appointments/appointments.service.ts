@@ -1,4 +1,4 @@
-import { ConflictException, ForbiddenException, HttpException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, HttpException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
 import { AuthenticatedRequest } from '../auth/authenticated-request';
@@ -48,12 +48,24 @@ export class AppointmentsService {
 
   async create(dto: CreateAppointmentDto, actor: Actor) {
     if (actor.role !== 'Patient') throw new ForbiddenException('Only patients can book appointments.');
+    const hasId = dto.scheduleId !== undefined;
+    const hasSelection = [dto.serviceId, dto.scheduleDate, dto.scheduleTime].some(value => value !== undefined);
+    if ((hasId && hasSelection) || (!hasId && [dto.serviceId, dto.scheduleDate, dto.scheduleTime].some(value => value === undefined))) {
+      throw new BadRequestException('Provide scheduleId or serviceId, scheduleDate and scheduleTime, not both.');
+    }
     return this.database(() => this.dataSource.transaction('READ COMMITTED', async manager => {
       // Hold a shared lock until insertion so availability cannot change midway through booking.
-      const schedule = await manager.findOne(Schedule, { where: { scheduleId: dto.scheduleId }, lock: { mode: 'pessimistic_read' } });
+      const matches = hasId
+        ? [await manager.findOne(Schedule, { where: { scheduleId: dto.scheduleId }, lock: { mode: 'pessimistic_read' } })]
+        : await manager.createQueryBuilder(Schedule, 'schedule')
+          .where('schedule.serviceId = :serviceId AND schedule.scheduleDate = :scheduleDate AND schedule.scheduleTime = :scheduleTime',
+            { serviceId: dto.serviceId, scheduleDate: dto.scheduleDate, scheduleTime: dto.scheduleTime })
+          .setLock('pessimistic_read').take(2).getMany();
+      if (matches.length > 1) throw new ConflictException('Multiple schedules match. Select a scheduleId.');
+      const schedule = matches[0];
       if (!schedule) throw new NotFoundException('Schedule not found.');
       if (schedule.scheduleStatus !== 'Available') throw new ConflictException('Schedule is unavailable.');
-      const record = manager.create(Appointment, { userId: actor.userId, scheduleId: dto.scheduleId, appointmentStatus: 'Pending' });
+      const record = manager.create(Appointment, { userId: actor.userId, scheduleId: schedule.scheduleId, appointmentStatus: 'Pending' });
       // Omit DateBooked: MySQL supplies its existing CURRENT_TIMESTAMP default.
       return this.safe(await manager.save(Appointment, record));
     }));

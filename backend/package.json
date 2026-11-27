@@ -7,7 +7,7 @@
   "scripts": {
     "build": "nest build",
     "start": "nest start",
-    "start:dev": "nest start --watch",
+    "start:dev": "node scripts/start-development.cjs",
     "start:prod": "node dist/main.js",
     "db:check": "node --env-file=.env scripts/check-database.cjs",
     "migration:show": "node --env-file=.env scripts/show-migrations.cjs",

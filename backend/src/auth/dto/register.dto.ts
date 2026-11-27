@@ -21,4 +21,15 @@ export class RegisterDto {
   @Length(8, 128)
   @Matches(/\S/, { message: 'password must not contain only whitespace.' })
   password!: string;
+
+  @Transform(({ value }) => typeof value === 'string' ? value.trim() : value)
+  @IsString()
+  @Length(1, 200)
+  @Matches(/\S/)
+  securityQuestion!: string;
+
+  @IsString()
+  @Length(1, 128)
+  @Matches(/\S/)
+  securityAnswer!: string;
 }
